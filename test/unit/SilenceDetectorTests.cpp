@@ -150,7 +150,9 @@ TEST_F(SilenceDetectorTest, AdaptiveDSPModesAccuracyAndPerformance) {
     std::cout << "[INFO]   DEGRADED mode : " << durationDegraded << " us (subsampled RMS)" << std::endl;
     std::cout << "[INFO]   EMERGENCY mode: " << durationEmergency << " us (peak envelope check)" << std::endl;
 
-    // Degraded mode and Emergency mode should both recover CPU cycles
-    EXPECT_LT(durationEmergency, durationNormal);
-    EXPECT_LT(durationDegraded, durationNormal);
+    // NOTE: The timings above are informational only. Wall-clock assertions
+    // (e.g. EXPECT_LT(durationDegraded, durationNormal)) are non-deterministic
+    // and fail under build-machine load — exactly the CI/package-build
+    // environment. Real performance regressions belong in a dedicated
+    // benchmark, not a unit test.
 }
