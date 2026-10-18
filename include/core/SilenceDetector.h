@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 #include <cmath>
-#include "core/FlowController.h"
+#include "FlowController.h"
 
 struct HushStats {
     long long totalInputSamples;

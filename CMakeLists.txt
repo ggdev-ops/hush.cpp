@@ -23,9 +23,15 @@ include(GNUInstallDirs)
 # JVM/desktop binding expects via cinterop. Flip with -DBUILD_SHARED_LIBS=OFF.
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 
-# Make every library relocatable: the installed dylib looks for its deps
-# next to itself, and the installed CLI looks for libs in ../lib.
-set(CMAKE_INSTALL_RPATH "@loader_path/../lib")
+# Make every library relocatable: the installed binaries find their deps in
+# <prefix>/lib regardless of the prefix (~/.local or /usr). "@loader_path" is
+# the macOS spelling of "next to me", "$ORIGIN" the ELF/Linux one.
+if(APPLE)
+  set(HUSH_INSTALL_RPATH "@loader_path/../lib")
+else()
+  set(HUSH_INSTALL_RPATH "\$ORIGIN/../lib")
+endif()
+set(CMAKE_INSTALL_RPATH "${HUSH_INSTALL_RPATH}")
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 set(CMAKE_BUILD_WITH_INSTALL_RPATH OFF)
 
@@ -39,14 +45,23 @@ option(hush_BUILD_EXAMPLES "Build examples"                       ON)
 # ---------------------------------------------------------------------------
 # GoogleTest (tests only — never installed)
 # ---------------------------------------------------------------------------
+# Prefer the system GoogleTest (Arch: gtest, Homebrew: googletest) so offline
+# package builds work; fall back to a pinned FetchContent download.
 if (hush_BUILD_TESTS)
-  include(FetchContent)
-  FetchContent_Declare(
-    googletest
-    URL https://github.com/google/googletest/archive/refs/heads/main.zip
-  )
-  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-  FetchContent_MakeAvailable(googletest)
+  find_package(GTest QUIET)
+  if (GTest_FOUND)
+    set(HUSH_GTEST_LIBS GTest::gtest GTest::gtest_main)
+  else()
+    include(FetchContent)
+    FetchContent_Declare(
+      googletest
+      URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.tar.gz
+      URL_HASH SHA256=8ad598c73ad796e0d8280b082cebd82a630d73e73cd3c70057938a6501bba5d7
+    )
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+    set(HUSH_GTEST_LIBS gtest gtest_main)
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -118,12 +133,15 @@ set_target_properties(hush_core PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   VERSION   ${PROJECT_VERSION}
   SOVERSION ${PROJECT_VERSION_MAJOR}
+  # install(EXPORT) uses the real target name, not the Hush::core alias;
+  # EXPORT_NAME makes the imported target Hush::core as documented.
+  EXPORT_NAME core
 )
 
 target_include_directories(hush_core
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/hush>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
 # Platform system libs needed by miniaudio (compiled into AudioPlayer/AudioRecorder).
@@ -148,6 +166,8 @@ set_target_properties(hush_ffi PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   VERSION   ${PROJECT_VERSION}
   SOVERSION ${PROJECT_VERSION_MAJOR}
+  # See hush_core: makes the imported target Hush::ffi as documented.
+  EXPORT_NAME ffi
 )
 
 target_link_libraries(hush_ffi PUBLIC hush_core)
@@ -157,7 +177,7 @@ target_link_libraries(hush_ffi PUBLIC hush_core)
 target_include_directories(hush_ffi
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/ffi>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/hush>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
@@ -184,9 +204,9 @@ if (hush_BUILD_CLI)
   if (FFMPEG_INCLUDE_DIR)
     target_include_directories(hush PRIVATE ${FFMPEG_INCLUDE_DIR})
   endif()
-  # CLI in <prefix>/bin needs to find libhush_core.dylib in <prefix>/lib.
+  # CLI in <prefix>/bin needs to find libhush_core.{dylib,so} in <prefix>/lib.
   set_target_properties(hush PROPERTIES
-    INSTALL_RPATH "@loader_path/../lib"
+    INSTALL_RPATH "${HUSH_INSTALL_RPATH}"
   )
 endif()
 
@@ -199,7 +219,7 @@ if (hush_BUILD_TESTS)
   function(hush_add_test name)
     cmake_parse_arguments(T "" "SOURCE" "LIBS" ${ARGN})
     add_executable(${name} ${T_SOURCE})
-    target_link_libraries(${name} PRIVATE ${T_LIBS} gtest gtest_main)
+    target_link_libraries(${name} PRIVATE ${T_LIBS} ${HUSH_GTEST_LIBS})
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_test(NAME run_${name} COMMAND ${name})
   endfunction()
@@ -233,7 +253,7 @@ if (hush_BUILD_TESTS)
       test/unit/AudioProcessorTests.cpp
       src/codecs/AudioProcessor.cpp)
     target_link_libraries(hush_AudioProcessor_tests
-      PRIVATE hush_core ${FFMPEG_TARGETS} gtest gtest_main)
+      PRIVATE hush_core ${FFMPEG_TARGETS} ${HUSH_GTEST_LIBS})
     target_include_directories(hush_AudioProcessor_tests PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/include
       ${CMAKE_CURRENT_SOURCE_DIR}/include/codecs)
@@ -252,13 +272,13 @@ endif()
 #
 #   bin/hush
 #   include/hush/hush_api.h
-#   include/hush/SilenceDetector.h
-#   include/hush/RingBuffer.h
-#   include/hush/FlowController.h
-#   include/hush/Logger.h
-#   include/hush/StateManager.h
-#   lib/libhush_core.1.dylib  +  libhush_core.dylib symlink
-#   lib/libhush_ffi.1.dylib   +  libhush_ffi.dylib symlink
+#   include/hush/core/SilenceDetector.h
+#   include/hush/core/RingBuffer.h
+#   include/hush/core/FlowController.h
+#   include/hush/core/Logger.h
+#   include/hush/core/StateManager.h
+#   lib/libhush_core.1.{dylib,so}  +  unversioned symlink
+#   lib/libhush_ffi.1.{dylib,so}   +  unversioned symlink
 #   lib/cmake/Hush/HushTargets.cmake
 #   lib/cmake/Hush/HushTargets-release.cmake
 #   share/doc/hush/README.md
@@ -279,7 +299,7 @@ install(TARGETS hush_core hush_ffi
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hush
+  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
 # ---- CLI -------------------------------------------------------------------
@@ -294,13 +314,15 @@ install(FILES include/ffi/hush_api.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hush)
 
 # C++ headers that do NOT include miniaudio.h and are safe to expose.
+# Public headers use only same-directory includes (e.g. "FlowController.h"),
+# so they resolve identically in the source tree and from <prefix>/include/hush.
 install(FILES
   include/core/SilenceDetector.h
   include/core/RingBuffer.h
   include/core/FlowController.h
   include/core/Logger.h
   include/core/StateManager.h
-  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hush)
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/hush/core)
 
 # ---- CMake package export --------------------------------------------------
 install(EXPORT HushTargets

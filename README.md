@@ -50,23 +50,49 @@ These capabilities may exist around Hush, but they are not part of the Hush core
 ## Requirements
 
 *   A C++17 compliant compiler
-*   [CMake](https://cmake.org/) (version 3.10 or higher)
+*   [CMake](https://cmake.org/) (version 3.16 or higher)
 *   [FFmpeg development libraries](https://ffmpeg.org/) (required for the CLI legacy bridge only).
+*   GoogleTest (optional; a pinned copy is downloaded automatically if no system installation is found).
 
 ## Building the Project
 
 ```bash
-mkdir build && cd build
-cmake ..
-make
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
 ```
 
 ### Build Targets
 
 Upon successful compilation, the following targets are created:
-*   `libhush_core.a`: The standalone PCM engine (strictly PCM, no dependencies).
-*   `libhush_ffi.a`: Static library for FFI integration (C-API).
+*   `libhush_core.{so,dylib}`: The standalone PCM engine (strictly PCM, no dependencies).
+*   `libhush_ffi.{so,dylib}`: Shared library for FFI integration (C-API). Build with `-DBUILD_SHARED_LIBS=OFF` for static libraries.
 *   `hush`: The CLI tool for MP3/WAV file processing (requires FFmpeg).
+
+## Installation
+
+```bash
+cmake --install build --prefix ~/.local    # user-local
+sudo cmake --install build --prefix /usr   # system-wide
+```
+
+This installs the `hush` CLI, the versioned shared libraries, public headers
+under `include/hush/`, and a CMake package. Downstream CMake projects can then
+consume Hush with:
+
+```cmake
+find_package(Hush CONFIG REQUIRED)
+target_link_libraries(app PRIVATE Hush::ffi)   # or Hush::core
+```
+
+### Arch Linux package
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+This builds and installs Hush as a regular pacman package (removable with
+`pacman -R hush`).
 
 ## Usage (CLI)
 
