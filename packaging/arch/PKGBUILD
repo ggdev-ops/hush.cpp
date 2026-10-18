@@ -1,0 +1,37 @@
+# Maintainer: ggdev-ops <ggdevnight@gmail.com>
+
+pkgname=hush
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="PCM-first silence detection engine for speech pipelines (CLI, shared libraries, CMake package)"
+arch=('x86_64')
+url="https://github.com/ggdev-ops/hush.cpp"
+license=('MIT')
+depends=('ffmpeg' 'gcc-libs' 'glibc')
+makedepends=('cmake' 'gcc' 'gtest' 'pkgconf')
+
+# Local-build source: the repository checkout two directories up.
+# For an AUR release, replace with a tagged tarball and set its sha256sum.
+_srcrepo="$(realpath "$startdir/../..")"
+source=("$pkgname-$pkgver::git+file://$_srcrepo#branch=feat/cmake-install-target")
+sha256sums=('SKIP')
+
+build() {
+  cmake -B build -S "$pkgname-$pkgver" \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_SHARED_LIBS=ON \
+    -Dhush_BUILD_TESTS=ON
+  cmake --build build
+}
+
+check() {
+  ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 "$pkgname-$pkgver/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
